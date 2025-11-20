@@ -209,21 +209,41 @@ namespace InvAddIn.DynamicValidators
                     Edge e = (Edge)NXObjectManager.Get(edgeTags[i]);
                     if (e == null) return null;
 
-                    var arc = e.GetCurve() as NXOpen.Arc;
-                    if (arc == null)
+                    // Check if edge is circular/arc type before evaluating
+                    if (e.SolidEdgeType != Edge.EdgeType.Circular)
                     {
                         // Non-arc edge present -> not a simple circular cutout
                         return null;
                     }
 
-                    arcEdges.Add(e);
-                    radii.Add(arc.Radius);
-                    centers.Add(new double[] { arc.Center.X, arc.Center.Y, arc.Center.Z });
+                    // Use UF evaluator to get arc information from edge
+                    System.IntPtr evalPtr;
+                    uf.Eval.Initialize2(e.Tag, out evalPtr);
+                    try
+                    {
+                        // Get arc parameters
+                        UFEval.Arc arcData;
+                        uf.Eval.AskArc(evalPtr, out arcData);
+                        uf.Eval.Free(evalPtr);
 
-                    double sweep = NormalizeAngle(arc.EndAngle - arc.StartAngle);
-                    // Some full circles present as zero sweep (start==end). Treat as 2π if radius > 0
-                    if (Math.Abs(sweep) <= AngleTol && arc.Radius > 0) sweep = 2.0 * Math.PI;
-                    totalSweep += sweep;
+                        arcEdges.Add(e);
+                        radii.Add(arcData.radius);
+                        centers.Add(new double[] { arcData.center[0], arcData.center[1], arcData.center[2] });
+
+                        // Calculate angular sweep
+                        double startAngle = arcData.limits[0];
+                        double endAngle = arcData.limits[1];
+                        double sweep = NormalizeAngle(endAngle - startAngle);
+
+                        // Some full circles present as zero sweep (start==end). Treat as 2π if radius > 0
+                        if (Math.Abs(sweep) <= AngleTol && arcData.radius > 0) sweep = 2.0 * Math.PI;
+                        totalSweep += sweep;
+                    }
+                    catch
+                    {
+                        uf.Eval.Free(evalPtr);
+                        return null;
+                    }
                 }
 
                 // Check center consistency (all close to mean)
